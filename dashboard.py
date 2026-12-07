@@ -384,93 +384,88 @@ def monthly_gads_chart(monthly_data: list):
     return fig
 
 
-def funnel_chart(stages: list, color: str):
-    """stages: [(label, value, revenue_or_None), ...] from top to bottom."""
-    labels = [st_[0] for st_ in stages]
-    values = [st_[1] for st_ in stages]
-    hover = [
-        f"<b>{lbl}</b><br>{val:,.0f}".replace(",", ".")
-        + (f"<br>R$ {_fmt_brl(rev)}" if rev is not None else "")
-        for lbl, val, rev in stages
-    ]
-    fig = go.Figure(go.Funnel(
-        y=labels, x=values,
-        textinfo="value+percent previous",
-        texttemplate="%{value:,.0f}<br>(%{percentPrevious:.1%})",
-        textfont=dict(color="#11111b", size=13),
-        marker=dict(color=color),
-        connector=dict(line=dict(color="rgba(205,214,244,0.2)")),
-        hovertext=hover, hoverinfo="text",
-    ))
-    fig.update_layout(
-        height=360,
-        margin=dict(l=10, r=10, t=10, b=10),
-        plot_bgcolor="rgba(0,0,0,0)",
-        paper_bgcolor="rgba(0,0,0,0)",
-        font=dict(color="#cdd6f4"),
-        separators=",.",
-    )
-    return fig
+def _int_br(v) -> str:
+    return f"{round(v):,}".replace(",", ".")
 
 
-def _shopify_funnel_stages(ab, orders, revenue):
-    if not ab:
-        return None
-    return [
-        ("Carrinhos criados", ab["count"] + orders, ab["potential_revenue"] + revenue),
-        ("Preencheram entrega", ab["funnel"]["checkout"]["count"] + orders,
-         ab["funnel"]["checkout"]["potential_revenue"] + revenue),
-        ("Pedidos pagos", orders, revenue),
+def _pct_br(v) -> str:
+    return f"{v:.2f}".replace(".", ",") + "%"
+
+
+def _gads_funnel_html(gads_cur) -> str:
+    """Do anúncio à venda: bars on a log scale so every stage stays visible."""
+    import math
+    imp, clicks, sales, revenue = (gads_cur["impressions"], gads_cur["clicks"],
+                                   gads_cur["conversions"], gads_cur["revenue"])
+    top = math.log10(max(imp, 10))
+
+    def width(v):
+        return max(8, math.log10(max(v, 1)) / top * 100)
+
+    ctr = clicks / imp * 100 if imp else 0
+    conv = sales / clicks * 100 if clicks else 0
+    rows = [
+        ("Impressões", _int_br(imp), "vezes em que um anúncio apareceu", width(imp), "#1e1e2e"),
+        ("Cliques", _int_br(clicks), f"{_pct_br(ctr)} de quem viu clicou", width(clicks), "#1e1e2e"),
+        ("Vendas", _int_br(sales), f"{_pct_br(conv)} dos cliques viraram venda", width(sales), "#1e1e2e"),
+        ("Receita", f"R$ {_int_br(revenue)}", "", 20, "#f9d45c"),
     ]
+    html = ['<div style="font-size:18px;font-weight:700;margin-bottom:10px;">Do anúncio à venda</div>']
+    for label, value, note, w, color in rows:
+        html.append(
+            '<div style="display:grid;grid-template-columns:30% 1fr auto;align-items:center;'
+            'column-gap:12px;margin-top:12px;">'
+            f'<div style="font-size:14px;">{label}</div>'
+            f'<div><div style="background:{color};height:24px;border-radius:3px;width:{w:.0f}%;"></div></div>'
+            f'<div style="font-size:18px;font-weight:700;text-align:right;white-space:nowrap;">{value}</div>'
+            '</div>'
+        )
+        if note:
+            html.append(f'<div style="margin-left:calc(30% + 12px);font-size:12px;color:#6c7086;">{note}</div>')
+    return "".join(html)
+
+
+def _shopify_funnel_html(title, ab, orders) -> str:
+    rows = [
+        ("Carrinhos criados", _int_br(ab["count"] + orders)),
+        ("Preencheram dados de entrega", _int_br(ab["funnel"]["checkout"]["count"] + orders)),
+        ("Compraram", _int_br(orders)),
+    ]
+    total = ab["count"] + orders
+    rows.append(("Taxa de conversão (compras ÷ carrinhos)", _pct_br(orders / total * 100 if total else 0)))
+    html = [f'<div style="font-size:18px;font-weight:700;margin-bottom:6px;">{title}</div>']
+    for label, value in rows:
+        html.append(
+            '<div style="display:flex;justify-content:space-between;padding:12px 4px;'
+            'border-bottom:1px solid rgba(108,112,134,0.25);font-size:15px;">'
+            f'<span>{label}</span><span style="font-weight:600;">{value}</span></div>'
+        )
+    return "".join(html)
 
 
 def render_funnels(full_cur, abandoned_cur, gads_cur):
     st.markdown('<div class="section-title">Funis de Conversão</div>', unsafe_allow_html=True)
-    col1, col2, col3 = st.columns(3)
-
-    funnels = [
-        (col1, "🛍️ Shopify — Total",
-         _shopify_funnel_stages(abandoned_cur.get("all"), full_cur["total_orders"], full_cur["gross_revenue"]),
-         "#a6e3a1"),
-        (col2, "🛍️ Shopify — Sem Comercial",
-         _shopify_funnel_stages(abandoned_cur.get("sem_comercial"), full_cur["orders_sem_comercial"],
-                                full_cur["revenue_sem_comercial"]),
-         "#94e2d5"),
+    col1, col2, col3 = st.columns(3, gap="large")
+    shopify_funnels = [
+        (col1, "🛍️ Shopify — Total", abandoned_cur.get("all"),
+         full_cur["total_orders"], full_cur["gross_revenue"]),
+        (col2, "🛍️ Shopify — Sem Comercial", abandoned_cur.get("sem_comercial"),
+         full_cur["orders_sem_comercial"], full_cur["revenue_sem_comercial"]),
     ]
-    for col, title, stages, color in funnels:
+    for col, title, ab, orders, revenue in shopify_funnels:
         with col:
-            st.markdown(f"**{title}**")
-            if not stages:
+            if not ab:
                 st.info("Dados de carrinhos indisponíveis no período.")
                 continue
-            st.plotly_chart(funnel_chart(stages, color), use_container_width=True)
-            rate = stages[-1][1] / stages[0][1] * 100 if stages[0][1] else 0
-            rate_txt = f"{rate:.1f}".replace(".", ",")
-            st.caption(f"Receita: R$ {_fmt_brl(stages[-1][2])} · Conversão carrinho → pedido: {rate_txt}%")
-
+            st.markdown(_shopify_funnel_html(title, ab, orders), unsafe_allow_html=True)
+            st.caption(f"Receita: R$ {_fmt_brl(revenue)}")
     with col3:
-        st.markdown("**🎯 Google Ads — Dados da Plataforma**")
-        ev = gads_cur.get("funnel_events") or {}
-        stages = [
-            ("Cliques", gads_cur["clicks"], None),
-            ("Adicionou ao carrinho", ev.get("add_to_cart", 0), None),
-            ("Iniciou checkout", ev.get("begin_checkout", 0), None),
-            ("Informou pagamento", ev.get("add_payment_info", 0), None),
-            ("Compras", gads_cur["conversions"], gads_cur["revenue"]),
-        ]
-        st.plotly_chart(funnel_chart(stages, "#89b4fa"), use_container_width=True)
-        rate = gads_cur["conversions"] / gads_cur["clicks"] * 100 if gads_cur["clicks"] else 0
-        impressions = f"{gads_cur['impressions']:,}".replace(",", ".")
-        rate_txt = f"{rate:.1f}".replace(".", ",")
-        st.caption(
-            f"Receita: R$ {_fmt_brl(gads_cur['revenue'])} · Conversão clique → compra: {rate_txt}% · "
-            f"{impressions} impressões"
-        )
+        st.markdown(_gads_funnel_html(gads_cur), unsafe_allow_html=True)
+        st.caption("Dados da plataforma Google Ads.")
 
     st.caption(
-        "Shopify: carrinhos criados = checkouts abandonados + pedidos pagos. \"Sem Comercial\" exclui os links "
-        "de afiliados com utm_source=comercial. Google Ads: eventos do Google Shopping App registrados pela "
-        "plataforma, que podem incluir visitas que não vieram de um clique no anúncio."
+        "Shopify: carrinhos criados = checkouts abandonados + pedidos pagos (sessões no site não estão disponíveis "
+        "pela API deste app). \"Sem Comercial\" exclui os links de afiliados com utm_source=comercial."
     )
 
 
