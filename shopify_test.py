@@ -57,6 +57,13 @@ def is_google_ads(order):
     return source == "google"
 
 
+def is_comercial(record) -> bool:
+    """Sales-team affiliate links, shown as the "comercial" channel in Shopify Attribution."""
+    landing = (record.get("landing_site") or "").lower()
+    referring = (record.get("referring_site") or "").lower()
+    return "utm_source=comercial" in landing or "utm_source=comercial" in referring
+
+
 def classify_channel(order) -> tuple:
     source = (order.get("source_name") or "").lower().strip()
     referring = (order.get("referring_site") or "").lower()
@@ -363,20 +370,23 @@ def abandoned_cart_stats(checkouts: list, completed_orders: int = 0) -> dict:
 
 
 def get_abandoned_cart_data(start_dt, end_dt, completed_orders_all: int = 0,
-                            completed_orders_google: int = 0) -> dict:
+                            completed_orders_google: int = 0,
+                            completed_orders_sem_comercial: int = 0) -> dict:
     """
-    Returns abandoned cart stats for all channels and Google Ads channel separately.
-    Uses the same is_google_ads attribution as orders.
+    Returns abandoned cart stats for all channels, Google Ads only, and all channels
+    except the "comercial" affiliate channel.
     """
     try:
         checkouts = fetch_checkouts(start_dt, end_dt)
     except Exception:
-        return {"all": None, "google": None}
+        return {"all": None, "google": None, "sem_comercial": None}
 
     google_checkouts = [c for c in checkouts if is_google_ads(c)]
+    sem_comercial = [c for c in checkouts if not is_comercial(c)]
     return {
         "all": abandoned_cart_stats(checkouts, completed_orders=completed_orders_all),
         "google": abandoned_cart_stats(google_checkouts, completed_orders=completed_orders_google),
+        "sem_comercial": abandoned_cart_stats(sem_comercial, completed_orders=completed_orders_sem_comercial),
     }
 
 
@@ -776,6 +786,8 @@ def get_full_period_data(start_dt, end_dt):
         "gross_revenue": gross_revenue,
         "net_revenue": net_revenue,
         "total_orders": len(paid_orders),
+        "orders_sem_comercial": sum(1 for o in paid_orders if not is_comercial(o)),
+        "revenue_sem_comercial": sum(float(o.get("total_price") or 0) for o in paid_orders if not is_comercial(o)),
         "cancelled_count": len(cancelled_orders),
         "cancelled_revenue": cancelled_revenue,
         "refund_count": len(refunded_orders),

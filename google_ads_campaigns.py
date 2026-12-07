@@ -112,6 +112,33 @@ def product_waste_stats(products: list) -> dict:
     }
 
 
+def fetch_funnel_events(start_date, end_date):
+    """Add-to-cart, begin-checkout and add-payment-info events tracked by the Google Shopping App."""
+    client = get_client()
+    service = client.get_service("GoogleAdsService")
+    query = f"""
+        SELECT
+            segments.conversion_action_category,
+            segments.conversion_action_name,
+            metrics.all_conversions,
+            metrics.all_conversions_value
+        FROM customer
+        WHERE segments.date BETWEEN '{start_date.strftime('%Y-%m-%d')}' AND '{end_date.strftime('%Y-%m-%d')}'
+          AND segments.conversion_action_category IN ('ADD_TO_CART', 'BEGIN_CHECKOUT')
+    """
+    events = {"add_to_cart": 0.0, "begin_checkout": 0.0, "add_payment_info": 0.0}
+    for row in service.search(customer_id=CUSTOMER_ID, query=query):
+        category = row.segments.conversion_action_category.name
+        name = row.segments.conversion_action_name.lower()
+        if category == "ADD_TO_CART":
+            events["add_to_cart"] += row.metrics.all_conversions
+        elif "payment" in name:
+            events["add_payment_info"] += row.metrics.all_conversions
+        else:
+            events["begin_checkout"] += row.metrics.all_conversions
+    return events
+
+
 def get_period_data(start_date, end_date):
     campaigns = fetch_campaigns(start_date, end_date)
     active = [c for c in campaigns if c["cost"] > 0]
@@ -137,6 +164,7 @@ def get_period_data(start_date, end_date):
         "campaigns": campaigns,
         "active_campaigns": active,
         "product_waste": product_waste_stats(fetch_product_performance(start_date, end_date)),
+        "funnel_events": fetch_funnel_events(start_date, end_date),
     }
 
 

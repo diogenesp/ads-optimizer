@@ -64,6 +64,7 @@ google_ads_campaigns.py─┘        │
 
 - **All Google Ads revenue and ROAS figures come from the Google Ads platform** (`conversions_value / cost`). Do not compute Google Ads revenue from Shopify orders; the client compares against Google Ads and the Shopify Attribution report.
 - `shopify_test.is_google_ads(order)` is used only for order-level breakdowns that Google Ads can't provide (states, cities, products, abandoned carts on the "Google Ads" tabs). It counts only paid-click signals (`gclid`, `gad_source`, `utm_source=google` in `landing_site`, or `source_name == "google"`). A plain `google.com` referrer is organic search and must not count.
+- The **"comercial"** channel in Shopify Attribution is the sales team's affiliate links, identified by `utm_source=comercial` in `landing_site` or `referring_site` (`shopify_test.is_comercial`). `source_name` is `web` for these orders.
 
 ### Caching Strategy
 
